@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Marea Le Havre</title>
+<meta name="description" content="Marea en tiempo real en el puerto de Le Havre: altura medida por el mareógrafo REFMAR/SHOM, tendencia, próximas pleamares y bajamares y curva del día.">
+<style>
+/* VOICE: instrumento de puente, sobrio, legible de noche a un metro de distancia
+   IDEA: la pantalla de un mareógrafo en la cabina de la grúa
+   PICTURE: la cifra de altura actual muy grande y la curva del día
+   COLOUR/TYPE: fondo azul noche, agua cian, acento ámbar; fuente del sistema, cifras tabulares
+   LAYOUT: altura + tendencia arriba, curva, lista de pleamares/bajamares, fuentes */
+:root{--bg:#070d16;--panel:#0d1726;--line:#1d2c42;--ink:#e8f1fa;--dim:#8ea3bb;--water:#38c6f4;--pred:#7f95ad;--acc:#ffc247;--up:#5ee08a;--down:#ff8a6b;color-scheme:dark}
+body.red{--bg:#000;--panel:#0c0000;--line:#2a0606;--ink:#ff5a4a;--dim:#a8322a;--water:#ff3b2b;--pred:#8a221a;--acc:#ff7a5a;--up:#ff5a4a;--down:#ff5a4a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.wrap{max-width:1100px;margin:0 auto;padding:16px max(4vw,14px) 32px}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+h1{font-size:clamp(22px,4vw,30px);margin:0;line-height:1.1}
+h1 small{display:block;font-size:14px;font-weight:400;color:var(--dim);margin-top:4px}
+.btns{display:flex;gap:8px}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;font-size:15px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.now{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 20px}
+.lbl{color:var(--dim);font-size:15px}
+.big{font-size:clamp(64px,15vw,120px);font-weight:700;line-height:1;font-variant-numeric:tabular-nums;color:var(--water);letter-spacing:-.02em}
+.big span{font-size:.35em;font-weight:500;color:var(--dim);margin-left:6px}
+.trend{display:flex;align-items:center;gap:14px;font-size:clamp(26px,5vw,38px);font-weight:700;line-height:1.1}
+.trend svg{flex:none;width:56px;height:56px}
+.rate{font-size:17px;font-weight:400;color:var(--dim);margin-top:6px}
+.meta{font-size:14px;color:var(--dim);margin-top:10px}
+.warn{color:var(--acc)}
+.fig{position:relative;height:clamp(260px,42vw,380px);margin-top:14px;padding:0}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:16px;font-size:14px;color:var(--dim);margin:8px 4px 0}
+.legend i{display:inline-block;width:22px;height:0;border-top:3px solid var(--water);vertical-align:middle;margin-right:6px}
+.legend i.p{border-top:3px dashed var(--pred)}
+.legend i.n{border-top:3px solid var(--acc);width:3px;height:14px;border-top:0;border-left:3px solid var(--acc)}
+h2{font-size:20px;margin:26px 0 10px}
+.ext{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:10px}
+.ex{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 16px;display:grid;grid-template-columns:auto 1fr;gap:2px 14px;align-items:center}
+.ex b{grid-row:span 2;font-size:15px;padding:6px 10px;border-radius:8px;white-space:nowrap}
+.ex.hi b{background:color-mix(in srgb,var(--water) 22%,transparent);color:var(--water)}
+.ex.lo b{background:color-mix(in srgb,var(--down) 18%,transparent);color:var(--down)}
+.ex .t{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ex .h{font-size:16px;color:var(--dim);white-space:nowrap}
+.src{margin-top:28px;font-size:14px;color:var(--dim);border-top:1px solid var(--line);padding-top:14px}
+.src a{color:var(--water)}
+.src p{margin:6px 0}
+#err{display:none;margin-top:12px;padding:12px 16px;border-radius:12px;border:1px solid var(--acc);color:var(--acc)}
+@media(max-width:640px){.now{grid-template-columns:minmax(0,1fr)}body{font-size:16px}}
+@media(prefers-reduced-motion:no-preference){.pulse{animation:p 2s ease-in-out infinite}@keyframes p{50%{opacity:.35}}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Marea · Le Havre<small>Hora de Francia · alturas sobre el cero hidrográfico (cero de las cartas)</small></h1>
+  <div class="btns"><button id="bRed" type="button" title="Pantalla roja para conservar la visión nocturna">Rojo noche</button><button id="bRef" type="button">Actualizar</button></div>
+</header>
+
+<section class="now">
+  <div class="card">
+    <div class="lbl" id="hLbl">Altura del agua ahora</div>
+    <div class="big" id="hNow">–<span>m</span></div>
+    <div class="meta" id="hMeta">Cargando datos…</div>
+  </div>
+  <div class="card">
+    <div class="lbl">Tendencia</div>
+    <div class="trend" id="tr"><span>–</span></div>
+    <div class="rate" id="rate"></div>
+    <div class="meta" id="nextEx"></div>
+  </div>
+</section>
+<div id="err"></div>
+
+<div class="card fig" id="fig"><svg id="chart" role="img" aria-label="Curva de marea del día en Le Havre"></svg></div>
+<div class="legend"><span><i></i>Medido (mareógrafo)</span><span><i class="p"></i>Previsto (calibrado)</span><span><i class="n"></i>Ahora</span></div>
+
+<h2>Próximas pleamares y bajamares</h2>
+<div class="ext" id="ext"></div>
+
+<div class="src">
+  <p><b>Altura medida:</b> mareógrafo LE_HAVRE_HAROPA_RO (réseau REFMAR), datos en tiempo real del <a href="https://data.shom.fr" target="_blank" rel="noopener">SHOM · data.shom.fr</a> (station 6194; si no responde, station 4 LE_HAVRE). Datos brutos no validados.</p>
+  <p><b>Previsión y pleamares/bajamares:</b> nivel del mar del modelo <a href="https://open-meteo.com/en/docs/marine-weather-api" target="_blank" rel="noopener">Open-Meteo Marine</a> (gratuito, sin clave), recalibrado automáticamente con las últimas 72 h medidas en el mareógrafo. Horas aproximadas (±15 min): en Le Havre la pleamar se mantiene casi parada un buen rato («tenue du plein»).</p>
+  <p class="warn">Orientativo. Para la navegación y las maniobras usa las predicciones oficiales del SHOM (<a href="https://maree.shom.fr" target="_blank" rel="noopener">maree.shom.fr</a>) y la capitanía del puerto.</p>
+  <p id="upd"></p>
+</div>
+</div>
+
+<script>
+{
+const ST=[6194,4], TZ='Europe/Paris', REFRESH=5*60e3, H=3600e3;
+const $=id=>document.getElementById(id);
+const fmtT=new Intl.DateTimeFormat('es-ES',{timeZone:TZ,hour:'2-digit',minute:'2-digit',hour12:false});
+const fmtD=new Intl.DateTimeFormat('es-ES',{timeZone:TZ,weekday:'short',day:'numeric'});
+const fmtDay=new Intl.DateTimeFormat('es-ES',{timeZone:TZ,weekday:'long',day:'numeric',month:'long'});
+const m2=v=>v.toFixed(2).replace('.',',');
+let S={obs:[],mod:[],fit:null,src:''};
+
+// --- red night mode
+try{if(localStorage.getItem('mareaRed')==='1')document.body.classList.add('red')}catch(e){}
+$('bRed').onclick=()=>{const on=document.body.classList.toggle('red');try{localStorage.setItem('mareaRed',on?'1':'0')}catch(e){};draw()};
+$('bRef').onclick=()=>load();
+
+// Paris offset (ms) at instant t
+function tzOff(t){const p={};for(const x of new Intl.DateTimeFormat('en-GB',{timeZone:TZ,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date(t)))p[x.type]=x.value;
+  return Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute,+p.second)-Math.floor(t/1000)*1000}
+function dayStart(t){const o=tzOff(t),l=t+o;return l-((l%86400e3)+86400e3)%86400e3-o}
+
+async function getJSON(u){const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+const iso=t=>new Date(t).toISOString().slice(0,19)+'Z';
+
+async function loadObs(){
+  const now=Date.now();
+  for(const id of ST){
+    try{
+      const j=await getJSON(`https://services.data.shom.fr/maregraphie/observation/json/${id}?sources=1&dtStart=${iso(now-72*H)}&dtEnd=${iso(now+H)}`);
+      const d=(j.data||[]).map(o=>({t:Date.parse(o.timestamp.replace(/\//g,'-').replace(' ','T')+'Z'),v:+o.value})).filter(o=>isFinite(o.t)&&isFinite(o.v)&&o.v>-1&&o.v<11).sort((a,b)=>a.t-b.t);
+      if(d.length&&now-d[d.length-1].t<24*H)return{d,id};
+    }catch(e){console.warn('SHOM',id,e)}
+  }
+  return{d:[],id:null};
+}
+async function loadMod(){
+  const j=await getJSON('https://marine-api.open-meteo.com/v1/marine?latitude=49.48&longitude=0.10&hourly=sea_level_height_msl&past_days=3&forecast_days=4&timezone=GMT');
+  return j.hourly.time.map((s,i)=>({t:Date.parse(s+':00Z'),v:j.hourly.sea_level_height_msl[i]})).filter(o=>o.v!=null);
+}
+// Catmull-Rom interpolation of hourly model
+function modAt(t){const m=S.mod;if(m.length<4)return NaN;const i=Math.floor((t-m[0].t)/H);if(i<1||i>m.length-3)return NaN;
+  const u=(t-m[i].t)/H,p0=m[i-1].v,p1=m[i].v,p2=m[i+1].v,p3=m[i+2].v;
+  return .5*((2*p1)+(-p0+p2)*u+(2*p0-5*p1+4*p2-p3)*u*u+(-p0+3*p1-3*p2+p3)*u*u*u)}
+function fit(){
+  let n=0,sx=0,sy=0,sxx=0,sxy=0;
+  for(const o of S.obs){const x=modAt(o.t);if(!isFinite(x))continue;n++;sx+=x;sy+=o.v;sxx+=x*x;sxy+=x*o.v}
+  let a=.97,b=5.2;
+  if(n>40){const den=n*sxx-sx*sx;if(den>0){const A=(n*sxy-sx*sy)/den;if(A>.6&&A<1.4){a=A;b=(sy-a*sx)/n}}}
+  // residual over last hour of measurements, decays after last obs
+  let r=0,last=S.obs.length?S.obs[S.obs.length-1].t:0,c=0;
+  for(const o of S.obs)if(o.t>last-H){const x=modAt(o.t);if(isFinite(x)){r+=o.v-(a*x+b);c++}}
+  S.fit={a,b,n,r:c?r/c:0,last};
+}
+function pred(t){const x=modAt(t);if(!isFinite(x))return NaN;const f=S.fit;let v=f.a*x+f.b;if(f.last&&t>f.last)v+=f.r*Math.exp(-(t-f.last)/(6*H));return v}
+function obsAt(t){const o=S.obs;if(!o.length||t<o[0].t||t>o[o.length-1].t)return NaN;let lo=0,hi=o.length-1;while(hi-lo>1){const m=(lo+hi)>>1;o[m].t<=t?lo=m:hi=m}
+  if(o[hi].t-o[lo].t>20*60e3)return NaN;const u=(t-o[lo].t)/((o[hi].t-o[lo].t)||1);return o[lo].v+(o[hi].v-o[lo].v)*u}
+
+function extrema(from,to){
+  const st=5*60e3,pts=[];for(let t=Math.floor((from-3*H)/st)*st;t<=to+3*H;t+=st){const v=pred(t);if(isFinite(v))pts.push({t,v})}
+  const out=[];
+  for(let i=6;i<pts.length-6;i++){const v=pts[i].v;let mx=true,mn=true;
+    for(let k=i-24;k<=i+24;k++){if(k<0||k>=pts.length||k===i)continue;if(pts[k].v>v)mx=false;if(pts[k].v<v)mn=false}
+    if(mx||mn){const e={t:pts[i].t,v,hi:mx};const p=out[out.length-1];if(p&&p.hi===e.hi&&e.t-p.t<4*H){if(e.hi?e.v>p.v:e.v<p.v)out[out.length-1]=e}else out.push(e)}}
+  return out.filter(e=>e.t>=from&&e.t<=to);
+}
+
+function current(){
+  const now=Date.now(),o=S.obs,last=o[o.length-1];
+  if(last&&now-last.t<=20*60e3){
+    const rec=o.filter(x=>x.t>=last.t-30*60e3);let rate=0;
+    if(rec.length>2){let n=rec.length,sx=0,sy=0,sxx=0,sxy=0;for(const x of rec){const h=(x.t-last.t)/H;sx+=h;sy+=x.v;sxx+=h*h;sxy+=h*x.v}rate=(n*sxy-sx*sy)/(n*sxx-sx*sx||1)}
+    else rate=(pred(now+10*60e3)-pred(now-10*60e3))*3;
+    return{v:last.v,t:last.t,rate,meas:true};
+  }
+  return{v:pred(now),t:now,rate:(pred(now+10*60e3)-pred(now-10*60e3))*3,meas:false,last};
+}
+
+const ARW={up:'<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="none" stroke="currentColor" stroke-width="3"/><path d="M28 14 L42 32 H33 V42 H23 V32 H14 Z" fill="currentColor"/></svg>',
+  down:'<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="none" stroke="currentColor" stroke-width="3"/><path d="M28 42 L42 24 H33 V14 H23 V24 H14 Z" fill="currentColor"/></svg>',
+  flat:'<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="none" stroke="currentColor" stroke-width="3"/><path d="M14 23 H42 V33 H14 Z" fill="currentColor"/></svg>'};
+
+function render(){
+  const now=Date.now(),c=current();
+  if(!isFinite(c.v)){$('hNow').innerHTML='–<span>m</span>';return}
+  $('hNow').innerHTML=m2(c.v)+'<span>m</span>';
+  const ago=Math.round((now-c.t)/60e3);
+  if(c.meas){$('hLbl').textContent='Altura del agua ahora · medida';$('hMeta').innerHTML='Mareógrafo station '+S.src+' · dato de las '+fmtT.format(c.t)+' (hace '+ago+' min) <span class="pulse" style="color:var(--up)">●</span>'+(ago>=5?'<br>Ahora ≈ '+m2(c.v+c.rate*(now-c.t)/H)+' m (extrapolado con la tendencia)':'')}
+  else{$('hLbl').textContent='Altura del agua ahora · estimada';$('hMeta').innerHTML='<span class="warn">El mareógrafo no transmite'+(c.last?' desde las '+fmtT.format(c.last.t)+' ('+fmtD.format(c.last.t)+')':'')+'. Valor previsto calibrado.</span>'}
+  const cmh=Math.round(c.rate*100),dir=Math.abs(cmh)<6?'flat':cmh>0?'up':'down';
+  const col=dir==='up'?'var(--up)':dir==='down'?'var(--down)':'var(--acc)';
+  $('tr').style.color=col;
+  $('tr').innerHTML=ARW[dir]+'<span>'+(dir==='up'?'Subiendo':dir==='down'?'Bajando':'Repunte / estoa')+'</span>';
+  $('rate').textContent=(cmh>0?'+':'')+cmh+' cm por hora';
+  const ex=extrema(now,now+60*H);
+  const nx=ex[0];
+  $('nextEx').textContent=nx?(nx.hi?'Próxima pleamar':'Próxima bajamar')+' a las '+fmtT.format(nx.t)+' ('+m2(nx.v)+' m), dentro de '+dur(nx.t-now):'';
+  $('ext').innerHTML=ex.slice(0,8).map(e=>`<div class="ex ${e.hi?'hi':'lo'}"><b>${e.hi?'Pleamar':'Bajamar'}</b><span class="t">${fmtT.format(e.t)}</span><span class="h">${fmtD.format(e.t)} · ${m2(e.v)} m</span></div>`).join('')||'<p class="lbl">Sin previsión disponible.</p>';
+  $('upd').textContent='Actualizado a las '+fmtT.format(now)+' · se actualiza solo cada 5 minutos'+(S.fit?` · calibración con ${S.fit.n} medidas (×${S.fit.a.toFixed(2)} + ${S.fit.b.toFixed(2)} m)`:'');
+  draw();
+}
+function dur(ms){const m=Math.round(ms/60e3);return m<60?m+' min':Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')+' min'}
+
+function draw(){
+  const s=$('chart'),W=s.clientWidth,Hh=s.clientHeight;if(!W||!S.fit)return;
+  const cs=getComputedStyle(document.body),C=k=>cs.getPropertyValue(k).trim();
+  const now=Date.now(),t0=dayStart(now),t1=t0+24*H;
+  const narrow=W<520,L=narrow?34:44,R=12,T=18,B=30,pw=W-L-R,ph=Hh-T-B;
+  const y0=0,y1=9,X=t=>L+(t-t0)/(t1-t0)*pw,Y=v=>T+(1-(v-y0)/(y1-y0))*ph;
+  let g='';
+  for(let v=0;v<=9;v+=narrow?2:1)g+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${C('--line')}"/><text x="${L-6}" y="${Y(v)+4}" fill="${C('--dim')}" font-size="12" text-anchor="end">${v}</text>`;
+  for(let h=0;h<=24;h+=narrow?6:3)g+=`<line x1="${X(t0+h*H)}" x2="${X(t0+h*H)}" y1="${T}" y2="${T+ph}" stroke="${C('--line')}"/><text x="${X(t0+h*H)}" y="${Hh-8}" fill="${C('--dim')}" font-size="12" text-anchor="middle">${String(h%24).padStart(2,'0')}h</text>`;
+  g+=`<text x="${L+4}" y="${T-5}" fill="${C('--dim')}" font-size="12">m · ${fmtDay.format(now)}</text>`;
+  let pp='';for(let t=t0;t<=t1;t+=10*60e3){const v=pred(t);if(isFinite(v))pp+=(pp?'L':'M')+X(t).toFixed(1)+' '+Y(v).toFixed(1)}
+  g+=`<path d="${pp}" fill="none" stroke="${C('--pred')}" stroke-width="2.5" stroke-dasharray="7 6"/>`;
+  let op='',prev=0;for(const o of S.obs){if(o.t<t0||o.t>t1)continue;op+=(op&&o.t-prev<=20*60e3?'L':'M')+X(o.t).toFixed(1)+' '+Y(o.v).toFixed(1);prev=o.t}
+  if(op)g+=`<path d="${op}" fill="none" stroke="${C('--water')}" stroke-width="3.5" stroke-linejoin="round"/>`;
+  for(const e of extrema(t0,t1)){const x=X(e.t),y=Y(e.v),ty=e.hi?y-10:y+20;
+    g+=`<circle cx="${x}" cy="${y}" r="4" fill="${C('--ink')}"/><text x="${Math.min(Math.max(x,L+30),W-R-30)}" y="${ty}" fill="${C('--ink')}" font-size="${narrow?12:13}" font-weight="600" text-anchor="middle">${fmtT.format(e.t)} · ${m2(e.v)}</text>`}
+  const c=current();
+  g+=`<line x1="${X(now)}" x2="${X(now)}" y1="${T}" y2="${T+ph}" stroke="${C('--acc')}" stroke-width="2.5"/>`;
+  if(isFinite(c.v))g+=`<circle cx="${X(now)}" cy="${Y(c.v)}" r="7" fill="${C('--acc')}" stroke="${C('--bg')}" stroke-width="2"/>`;
+  s.innerHTML=g;
+}
+const ro=new ResizeObserver(draw);ro.observe($('chart'));
+
+async function load(){
+  $('err').style.display='none';
+  const [o,m]=await Promise.allSettled([loadObs(),loadMod()]);
+  const errs=[];
+  if(o.status==='fulfilled'&&o.value.d.length){S.obs=o.value.d;S.src=o.value.id}else errs.push('No llegan datos del mareógrafo SHOM.');
+  if(m.status==='fulfilled'&&m.value.length){S.mod=m.value}else errs.push('No llega la previsión de Open-Meteo.');
+  if(S.mod.length)fit();else if(S.obs.length)S.fit={a:1,b:0,n:0,r:0,last:0};
+  if(errs.length){$('err').textContent=errs.join(' ')+' Se reintenta en 5 minutos (comprueba la conexión).';$('err').style.display='block'}
+  if(S.fit)render();
+}
+load();
+setInterval(load,REFRESH);
+setInterval(()=>{if(S.fit)render()},60e3);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
+}
+</script>
+</body>
+</html>
